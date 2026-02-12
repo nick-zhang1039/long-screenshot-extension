@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Screenshot Editor - Long Screenshot Pro</title>
+    <link rel="stylesheet" href="editor.css">
+</head>
+
+<body>
+    <div class="toolbar">
+        <div class="toolbar-left">
+            <h1>📸 Screenshot Editor</h1>
+            <span id="info" class="info"></span>
+        </div>
+        <div class="toolbar-right">
+            <button id="cropBtn" class="tool-btn" title="Crop">
+                <span>✂️</span> Crop
+            </button>
+            <button id="drawBtn" class="tool-btn" title="Draw">
+                <span>✏️</span> Draw
+            </button>
+            <button id="textBtn" class="tool-btn" title="Add Text">
+                <span>T</span> Text
+            </button>
+            <div class="separator"></div>
+            <button id="downloadPNG" class="btn-download">
+                <span>💾</span> Save PNG
+            </button>
+            <button id="downloadJPG" class="btn-download">
+                <span>💾</span> Save JPG
+            </button>
+        </div>
+    </div>
+
+    <div class="canvas-container">
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <div id="loading" class="loading">
+        <div class="spinner"></div>
+        <p>Loading and stitching screenshots...</p>
+    </div>
+
+    <script src="editor.js"></script>
+</body>
+
+</html>

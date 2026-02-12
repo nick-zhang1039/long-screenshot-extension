@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Long Screenshot Pro</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <h1>Long Screenshot Pro</h1>
+    <div class="button-group">
+      <button id="captureVisible" class="btn btn-primary">
+        <span class="icon">📸</span>
+        Capture Visible Area
+      </button>
+      <button id="captureSelection" class="btn btn-secondary">
+        <span class="icon">✂️</span>
+        Capture Selection
+      </button>
+      <button id="captureEntire" class="btn btn-accent">
+        <span class="icon">📜</span>
+        Capture Entire Page
+      </button>
+    </div>
+    <div id="status" class="status"></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
