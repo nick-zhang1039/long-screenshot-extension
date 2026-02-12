@@ -101,26 +101,89 @@ function preparePageForCapture() {
 // Phase 2: Scroll and Capture Loop
 // ============================================
 
+// Helper to find the main scroll container
+function getScrollContainer() {
+    // 1. Check if the document itself is scrollable (standard behavior)
+    const docHeight = Math.max(
+        document.body.scrollHeight, document.body.offsetHeight,
+        document.documentElement.clientHeight, document.documentElement.scrollHeight, document.documentElement.offsetHeight
+    );
+    if (docHeight > window.innerHeight && (
+        getComputedStyle(document.body).overflowY !== 'hidden' ||
+        getComputedStyle(document.documentElement).overflowY !== 'hidden'
+    )) {
+        // If window scrolls, prefer window
+        if (window.scrollY > 0 || document.documentElement.scrollTop > 0) return null; // null means window
+        // Try scrolling window to test
+        window.scrollTo(0, 1);
+        if (window.scrollY > 0) {
+            window.scrollTo(0, 0);
+            return null;
+        }
+    }
+
+    // 2. Find the largest scrollable element
+    const allElements = document.querySelectorAll('*');
+    let maxArea = 0;
+    let mainContainer = null;
+
+    for (const el of allElements) {
+        // Must be visible
+        if (el.offsetParent === null) continue;
+
+        // Check overflow style
+        const style = window.getComputedStyle(el);
+        const overflowY = style.overflowY;
+        const isScrollable = (overflowY === 'auto' || overflowY === 'scroll');
+
+        // Check if actually scrollable content
+        const canScroll = el.scrollHeight > el.clientHeight;
+
+        if (isScrollable && canScroll) {
+            const area = el.clientWidth * el.clientHeight;
+            // Prefer larger area, but also consider scrollHeight if areas are similar
+            if (area > maxArea) {
+                maxArea = area;
+                mainContainer = el;
+            }
+        }
+    }
+
+    return mainContainer;
+}
+
 async function scrollToBottomAndCapture() {
+    const scrollContainer = getScrollContainer();
+    const isWindow = !scrollContainer;
+
     // Scroll to top first
-    window.scrollTo(0, 0);
+    if (isWindow) {
+        window.scrollTo(0, 0);
+        console.log('Using Window scroll');
+    } else {
+        scrollContainer.scrollTop = 0;
+        console.log('Using Container scroll:', scrollContainer);
+    }
+
     await waitForDOMStability(1000, 300);
 
     const viewportHeight = window.innerHeight;
     // Scroll by 80% of viewport to create 20% overlap between frames
-    // This helps with alignment during stitching
     const scrollStep = Math.floor(viewportHeight * 0.8);
     let currentScrollPosition = 0;
     let frameIndex = 0;
 
-    // Get total scrollable height
-    const getMaxScroll = () => Math.max(
-        document.body.scrollHeight,
-        document.body.offsetHeight,
-        document.documentElement.clientHeight,
-        document.documentElement.scrollHeight,
-        document.documentElement.offsetHeight
-    ) - window.innerHeight;
+    // Helper functions for the active container
+    const getScrollTop = () => isWindow ? window.scrollY : scrollContainer.scrollTop;
+    const getScrollHeight = () => isWindow ? Math.max(
+        document.body.scrollHeight, document.body.offsetHeight,
+        document.documentElement.clientHeight, document.documentElement.scrollHeight, document.documentElement.offsetHeight
+    ) : scrollContainer.scrollHeight;
+
+    const setScrollTop = (y) => {
+        if (isWindow) window.scrollTo(0, y);
+        else scrollContainer.scrollTop = y;
+    };
 
     console.log(`Starting scroll capture. Viewport: ${viewportHeight}px, Step: ${scrollStep}px (20% overlap)`);
 
@@ -128,7 +191,13 @@ async function scrollToBottomAndCapture() {
     await new Promise(resolve => setTimeout(resolve, 500));
 
     while (true) {
-        const maxScroll = getMaxScroll();
+        const totalHeight = getScrollHeight();
+        // Calculate max scroll position (scrollable distance)
+        // For window: totalHeight - viewport
+        // For container: scrollHeight - clientHeight
+        const maxScroll = isWindow ?
+            (totalHeight - window.innerHeight) :
+            (scrollContainer.scrollHeight - scrollContainer.clientHeight);
 
         console.log(`Frame ${frameIndex}: scrollY=${currentScrollPosition}, max=${maxScroll}, viewportHeight=${viewportHeight}`);
 
@@ -170,19 +239,19 @@ async function scrollToBottomAndCapture() {
         );
 
         console.log(`Scrolling from ${currentScrollPosition} to ${nextScrollPosition}`);
-        window.scrollTo(0, nextScrollPosition);
+        setScrollTop(nextScrollPosition);
 
         // Wait for DOM to stabilize (critical for virtual scrolling)
         await waitForDOMStability(5000, 300);
 
         // Update position (might have changed due to dynamic content)
         const previousPosition = currentScrollPosition;
-        currentScrollPosition = window.scrollY;
+        currentScrollPosition = getScrollTop();
 
         console.log(`After scroll: actualScrollY=${currentScrollPosition}`);
 
         // Safety check: if we haven't moved, break to avoid infinite loop
-        if (currentScrollPosition === previousPosition && frameIndex > 1) {
+        if (Math.abs(currentScrollPosition - previousPosition) < 5 && frameIndex > 1) {
             console.log('Scroll position unchanged, stopping');
             break;
         }
