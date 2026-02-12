@@ -1,13 +1,16 @@
 // Screenshot Editor - Stitching and Editing Tools
 
-const canvas = document.getElementById('canvas');
-const ctx = canvas.getContext('2d');
+const canvasListEl = document.getElementById('canvasList');
 const loadingEl = document.getElementById('loading');
 const infoEl = document.getElementById('info');
 
 let screenshotData = null;
-let originalCanvas = null; // Store original for reset
+let canvases = []; // Store multiple canvases
+let originalCanvases = []; // Store originals for reset
 let currentTool = null;
+
+// Config
+const MAX_CANVAS_HEIGHT = 20000; // Split if taller than this (browser limit safe)
 
 // ============================================
 // Initialize Editor
@@ -15,7 +18,7 @@ let currentTool = null;
 
 async function init() {
     // Get the screenshot key from URL
-    const urlParams = new URLParams(window.location.search);
+    const urlParams = new URLSearchParams(window.location.search);
     const key = urlParams.get('key');
 
     if (!key) {
@@ -66,6 +69,9 @@ async function init() {
         // Hide loading
         loadingEl.classList.add('hidden');
 
+        // Setup download buttons
+        setupDownloadButtons();
+
     } catch (error) {
         console.error('Failed to load screenshots:', error);
         showError('Failed to load: ' + error.message);
@@ -73,7 +79,7 @@ async function init() {
 }
 
 // ============================================
-// Core: Screenshot Stitching
+// Core: Screenshot Stitching & Splitting
 // ============================================
 
 async function stitchScreenshots() {
@@ -99,106 +105,149 @@ async function stitchScreenshots() {
 
     const width = images[0].width;
 
-    // Calculate total height by APPENDING frames
-    let totalHeight = 0;
-    const drawPositions = [];
+    // ------------------------------------------------
+    // Calculate Chunks (Split Logic)
+    // ------------------------------------------------
 
-    // Detailed stats for debugging
-    const debugStats = {
-        frames: [],
-        totalScrollCSS: 0,
-        expectedHeight: 0
-    };
+    let chunks = [];
+    let currentChunk = { height: 0, ops: [] };
 
-    for (let i = 0; i < screenshots.length; i++) {
+    // First frame always starts a chunk
+    currentChunk.ops.push({
+        image: images[0],
+        sourceY: 0,
+        destY: 0,
+        height: images[0].height
+    });
+    currentChunk.height = images[0].height;
+
+    // Process subsequent frames
+    for (let i = 1; i < screenshots.length; i++) {
         const frame = screenshots[i];
+        const prevFrame = screenshots[i - 1];
         const image = images[i];
+        const viewportHeight = prevFrame.viewportHeight;
 
-        if (i === 0) {
-            // First frame: use full image
-            drawPositions.push({ y: 0, sourceY: 0, height: image.height });
-            totalHeight = image.height;
-            debugStats.expectedHeight += image.height;
-            debugStats.frames.push({ index: 0, type: 'Full', height: image.height });
-        } else {
-            // Subsequent frames: use Ratio-based calculation (most robust)
-            const prevFrame = screenshots[i - 1];
-            const viewportHeight = prevFrame.viewportHeight;
+        // Ratio-based calculation
+        const scrollDeltaCSS = frame.scrollY - prevFrame.scrollY;
+        let scrollRatio = scrollDeltaCSS / viewportHeight;
+        scrollRatio = Math.min(scrollRatio, 1.0);
 
-            // 1. Calculate scroll distance (CSS pixels)
-            const scrollDeltaCSS = frame.scrollY - prevFrame.scrollY;
-            debugStats.totalScrollCSS += scrollDeltaCSS;
+        const heightToDraw = Math.round(image.height * scrollRatio);
+        const sourceY = image.height - heightToDraw;
 
-            // 2. Calculate Scroll Ratio (fraction of viewport moved)
-            // e.g. 800px / 1000px = 0.8
-            let scrollRatio = scrollDeltaCSS / viewportHeight;
-
-            // Safety cap: cannot scroll more than 100% of viewport
-            scrollRatio = Math.min(scrollRatio, 1.0);
-
-            // 3. Calculate New Content Height in Image Pixels
-            // e.g. 2000px * 0.8 = 1600px
-            const heightToDraw = Math.round(image.height * scrollRatio);
-
-            // 4. Calculate Skip/Overlap
-            // e.g. 2000px - 1600px = 400px
-            const sourceY = image.height - heightToDraw;
-
-            drawPositions.push({
-                y: totalHeight,
-                sourceY: sourceY,
-                height: heightToDraw
-            });
-
-            totalHeight += heightToDraw;
-            debugStats.expectedHeight += heightToDraw;
-
-            debugStats.frames.push({
-                index: i,
-                scrollDeltaCSS,
-                viewportHeight,
-                ratio: scrollRatio.toFixed(3),
-                imgHeight: image.height,
-                skipTop: sourceY,
-                drawHeight: heightToDraw
-            });
+        // Check if adding this frame exceeds MAX_CANVAS_HEIGHT
+        if (currentChunk.height + heightToDraw > MAX_CANVAS_HEIGHT) {
+            // Push current chunk
+            chunks.push(currentChunk);
+            // Start new chunk
+            currentChunk = { height: 0, ops: [] };
         }
+
+        // Add op to current chunk
+        currentChunk.ops.push({
+            image: image,
+            sourceY: sourceY,
+            destY: currentChunk.height,
+            height: heightToDraw
+        });
+        currentChunk.height += heightToDraw;
     }
 
-    // Log detailed stats for user
-    console.table(debugStats.frames);
-    console.log('Final Canvas Height:', totalHeight);
-
-    // Display stats on UI
-    const frameCount = screenshots.length;
-    const avgHeight = Math.round(totalHeight / frameCount);
-    const infoText = `
-        ${frameCount} Frames  |  Total Height: ${totalHeight}px  |  Avg/Frame: ${avgHeight}px
-        <br><small style="color:#666">Check console for overlap details</small>
-    `;
-    infoEl.innerHTML = infoText;
-
-    // Set canvas dimensions
-    canvas.width = width;
-    canvas.height = totalHeight;
-
-    // Draw images onto canvas
-    for (let i = 0; i < images.length; i++) {
-        const pos = drawPositions[i];
-        ctx.drawImage(
-            images[i],
-            0, pos.sourceY,           // Source: x=0, y=sourceY (skip overlap)
-            width, pos.height,        // Source: width x height
-            0, pos.y,                 // Dest: x=0, y=position
-            width, pos.height         // Dest: width x height
-        );
+    // Push the last chunk
+    if (currentChunk.height > 0) {
+        chunks.push(currentChunk);
     }
 
-    // Store original for reset
-    originalCanvas = document.createElement('canvas');
-    originalCanvas.width = canvas.width;
-    originalCanvas.height = canvas.height;
-    originalCanvas.getContext('2d').drawImage(canvas, 0, 0);
+    console.log(`Split into ${chunks.length} parts. Heights:`, chunks.map(c => c.height));
+
+    // ------------------------------------------------
+    // Render Canvases
+    // ------------------------------------------------
+
+    canvasListEl.innerHTML = '';
+    canvases = [];
+    originalCanvases = [];
+
+    chunks.forEach((chunk, index) => {
+        // Create wrapper
+        const wrapper = document.createElement('div');
+        wrapper.className = 'canvas-wrapper';
+        wrapper.style.marginBottom = '20px';
+        wrapper.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
+
+        // Label
+        if (chunks.length > 1) {
+            const label = document.createElement('div');
+            label.textContent = `Part ${index + 1}`;
+            label.style.padding = '5px 10px';
+            label.style.background = '#eee';
+            label.style.fontWeight = 'bold';
+            label.style.color = '#555';
+            wrapper.appendChild(label);
+        }
+
+        // Canvas
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = chunk.height;
+        const ctx = canvas.getContext('2d');
+
+        // Execute ops
+        chunk.ops.forEach(op => {
+            ctx.drawImage(
+                op.image,
+                0, op.sourceY,
+                width, op.height,
+                0, op.destY,
+                width, op.height
+            );
+        });
+
+        wrapper.appendChild(canvas);
+        canvasListEl.appendChild(wrapper);
+
+        canvases.push(canvas);
+
+        // Setup interactive listeners
+        setupCanvasListeners(canvas);
+
+        // Store original
+        const orig = document.createElement('canvas');
+        orig.width = width;
+        orig.height = chunk.height;
+        orig.getContext('2d').drawImage(canvas, 0, 0);
+        originalCanvases.push(orig);
+    });
+
+    // Update Info
+    const totalH = chunks.reduce((sum, c) => sum + c.height, 0);
+    infoEl.innerHTML = chunks.length > 1
+        ? `${chunks.length} Parts | Total Height: ${totalH}px`
+        : `${width} × ${totalH}px`;
+}
+
+// ============================================
+// Helpers
+// ============================================
+
+function loadSingleImage(frame) {
+    return loadImage(frame.dataUrl).then(img => {
+        canvasListEl.innerHTML = '';
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        canvas.getContext('2d').drawImage(img, 0, 0);
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'canvas-wrapper';
+        wrapper.appendChild(canvas);
+        canvasListEl.appendChild(wrapper);
+
+        canvases = [canvas];
+
+        infoEl.textContent = `${img.width} × ${img.height}px`;
+    });
 }
 
 function loadImage(dataUrl) {
@@ -210,19 +259,8 @@ function loadImage(dataUrl) {
     });
 }
 
-// ============================================
-// UI Updates
-// ============================================
-
-function updateInfo() {
-    const mb = (canvas.width * canvas.height * 4 / 1024 / 1024).toFixed(2);
-    infoEl.textContent = `${canvas.width} × ${canvas.height}px (${mb} MB)`;
-}
-
 function showError(message) {
-    loadingEl.innerHTML = `
-    <div style="color: #f56565; font-size: 18px;">❌ ${message}</div>
-  `;
+    loadingEl.innerHTML = `<div style="color: #f56565; font-size: 18px;">❌ ${message}</div>`;
 }
 
 // ============================================
@@ -304,79 +342,102 @@ document.getElementById('cropBtn').addEventListener('click', () => {
 // Tools: Draw
 // ============================================
 
+// ============================================
+// Tools: Draw
+// ============================================
+
 let isDrawing = false;
 let lastX = 0;
 let lastY = 0;
 
 document.getElementById('drawBtn').addEventListener('click', () => {
+    const btn = document.getElementById('drawBtn');
     if (currentTool === 'draw') {
         currentTool = null;
-        document.getElementById('drawBtn').classList.remove('active');
-        canvas.style.cursor = 'crosshair';
-        return;
+        btn.classList.remove('active');
+        canvases.forEach(c => c.style.cursor = 'default');
+    } else {
+        currentTool = 'draw';
+        btn.classList.add('active');
+        canvases.forEach(c => c.style.cursor = 'crosshair');
     }
-
-    currentTool = 'draw';
-    document.getElementById('drawBtn').classList.add('active');
-    canvas.style.cursor = 'crosshair';
 });
 
-canvas.addEventListener('mousedown', (e) => {
-    if (currentTool !== 'draw') return;
-    isDrawing = true;
-    const rect = canvas.getBoundingClientRect();
-    lastX = (e.clientX - rect.left) * (canvas.width / rect.width);
-    lastY = (e.clientY - rect.top) * (canvas.height / rect.height);
-});
+function setupCanvasListeners(canvas) {
+    const ctx = canvas.getContext('2d');
 
-canvas.addEventListener('mousemove', (e) => {
-    if (!isDrawing || currentTool !== 'draw') return;
+    canvas.addEventListener('mousedown', (e) => {
+        if (currentTool !== 'draw') return;
+        isDrawing = true;
+        const rect = canvas.getBoundingClientRect();
+        lastX = (e.clientX - rect.left) * (canvas.width / rect.width);
+        lastY = (e.clientY - rect.top) * (canvas.height / rect.height);
+    });
 
-    const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
-    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+    canvas.addEventListener('mousemove', (e) => {
+        if (!isDrawing || currentTool !== 'draw') return;
 
-    ctx.strokeStyle = '#ff0000';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(lastX, lastY);
-    ctx.lineTo(x, y);
-    ctx.stroke();
+        const rect = canvas.getBoundingClientRect();
+        const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+        const y = (e.clientY - rect.top) * (canvas.height / rect.height);
 
-    lastX = x;
-    lastY = y;
-});
+        ctx.strokeStyle = '#ff0000';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
 
-canvas.addEventListener('mouseup', () => {
-    isDrawing = false;
-});
+        lastX = x;
+        lastY = y;
+    });
 
-canvas.addEventListener('mouseleave', () => {
-    isDrawing = false;
-});
+    canvas.addEventListener('mouseup', () => {
+        isDrawing = false;
+    });
+
+    canvas.addEventListener('mouseleave', () => {
+        isDrawing = false;
+    });
+}
 
 // ============================================
 // Tools: Download
 // ============================================
 
-document.getElementById('downloadPNG').addEventListener('click', () => {
-    downloadCanvas('png');
-});
+function setupDownloadButtons() {
+    document.getElementById('downloadPNG').addEventListener('click', () => {
+        downloadAll('png');
+    });
 
-document.getElementById('downloadJPG').addEventListener('click', () => {
-    downloadCanvas('jpeg');
-});
+    document.getElementById('downloadJPG').addEventListener('click', () => {
+        downloadAll('jpeg');
+    });
+}
 
-function downloadCanvas(format) {
-    canvas.toBlob((blob) => {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `screenshot_${Date.now()}.${format === 'jpeg' ? 'jpg' : 'png'}`;
-        a.click();
-        URL.revokeObjectURL(url);
-    }, `image/${format}`);
+function downloadAll(format) {
+    canvases.forEach((canvas, index) => {
+        // Create a temporary link
+        const link = document.createElement('a');
+        const suffix = canvases.length > 1 ? `_part${index + 1}` : '';
+        // Use a timestamp for unique filenames
+        const date = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "");
+
+        link.download = `screenshot_${date}${suffix}.${format === 'jpeg' ? 'jpg' : 'png'}`;
+
+        // Convert canvas to blob/url
+        if (format === 'jpeg') {
+            link.href = canvas.toDataURL('image/jpeg', 0.9);
+        } else {
+            link.href = canvas.toDataURL('image/png');
+        }
+
+        // Trigger download with a small delay to prevent browser throttling
+        setTimeout(() => {
+            link.click();
+        }, index * 250);
+    });
 }
 
 // ============================================

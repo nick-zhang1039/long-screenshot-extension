@@ -60,10 +60,62 @@ async function init() {
         renderGallery(data.screenshots);
         updateStats(data.screenshots.length);
 
+        // Setup Zip Download
+        setupDownloadButton(data.screenshots);
+
     } catch (error) {
         console.error('Error loading gallery:', error);
         showError('Failed to load gallery: ' + error.message);
     }
+}
+
+function setupDownloadButton(screenshots) {
+    const btn = document.getElementById('downloadZip');
+
+    btn.onclick = async () => {
+        try {
+            btn.textContent = '⏳ Zipping...';
+            btn.disabled = true;
+
+            const zip = new JSZip();
+            const date = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "");
+            const folder = zip.folder(`screenshots_${date}`);
+
+            // Add images to zip
+            screenshots.forEach((frame, index) => {
+                // Remove data URL prefix to get raw base64
+                const base64Data = frame.dataUrl.replace(/^data:image\/(png|jpeg);base64,/, "");
+                const filename = `frame_${String(index + 1).padStart(3, '0')}.png`;
+                folder.file(filename, base64Data, { base64: true });
+            });
+
+            // Add metadata text file
+            const metadata = `Source: Long Screenshot Extended\nDate: ${new Date().toLocaleString()}\nTotal Frames: ${screenshots.length}\n`;
+            folder.file("info.txt", metadata);
+
+            // Generate and save
+            const content = await zip.generateAsync({ type: "blob" });
+
+            // Create download link
+            const url = URL.createObjectURL(content);
+            const link = document.createElement('a');
+            link.download = `screenshots_${date}.zip`;
+            link.href = url;
+            link.click();
+
+            // Cleanup
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+            btn.textContent = '📦 Download ZIP';
+            btn.disabled = false;
+
+        } catch (error) {
+            console.error('Zip failed:', error);
+            btn.textContent = '❌ Error';
+            alert('Failed to create zip: ' + error.message);
+            btn.disabled = false;
+        }
+    };
 }
 
 function renderGallery(screenshots) {
